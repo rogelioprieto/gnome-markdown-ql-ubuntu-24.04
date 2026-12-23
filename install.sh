@@ -1,6 +1,6 @@
 #!/bin/bash
 # GNOME Markdown QuickLook - One-line installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/noboomu/gnome-markdown-quicklook/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/rogelioprieto/gnome-markdown-ql-ubuntu-24.04/master/install.sh | bash
 
 set -e
 
@@ -22,7 +22,8 @@ readonly STAR='★'
 # Project info
 readonly PROJECT_NAME="GNOME Markdown QuickLook"
 readonly PROJECT_VERSION="1.0.0"
-readonly PROJECT_URL="https://github.com/noboomu/gnome-markdown-ql"
+readonly PROJECT_URL="https://github.com/rogelioprieto/gnome-markdown-ql-ubuntu-24.04"
+#readonly PROJECT_URL="https://github.com/noboomu/gnome-markdown-ql"
 
 # Installation paths
 if [[ $EUID -eq 0 ]]; then
@@ -30,11 +31,13 @@ if [[ $EUID -eq 0 ]]; then
     readonly SUSHI_DIR="/usr/share/sushi/viewers"
     readonly CONVERTER_DIR="/usr/local/bin"
     readonly MIME_DIR="/usr/share/mime/packages"
+    readonly VENV_DIR="/opt/gnome-markdown-quicklook/.venv"
 else
     readonly INSTALL_MODE="user"
     readonly SUSHI_DIR="$HOME/.local/share/sushi/viewers"
     readonly CONVERTER_DIR="$HOME/.local/bin"
     readonly MIME_DIR="$HOME/.local/share/mime/packages"
+    readonly VENV_DIR="$HOME/.local/share/gnome-markdown-quicklook/.venv"
 fi
 
 # Utility functions
@@ -117,46 +120,30 @@ check_dependencies() {
 setup_python_env() {
     print_step "Setting up Python environment..."
 
+    mkdir -p "$(dirname "$VENV_DIR")"
+
+    local deps=(
+        "markdown>=3.5"
+        "pygments>=2.15"
+        "pymdown-extensions>=10.0"
+        "commonmark>=0.9.1"
+        "markdown-it-py>=3.0.0"
+        "python-markdown-math>=0.8"
+    )
+
     if command -v uv &> /dev/null; then
-        print_info "Using ${CYAN}uv${NC} for dependency management"
-
-        # Create temporary project for dependencies
-        local temp_dir=$(mktemp -d)
-        cd "$temp_dir"
-
-        cat > pyproject.toml << 'EOF'
-[project]
-name = "gnome-markdown-quicklook-installer"
-version = "0.1.0"
-dependencies = [
-    "markdown>=3.5",
-    "pygments>=2.15",
-    "pymdown-extensions>=10.0",
-    "commonmark>=0.9.1",
-    "markdown-it-py>=3.0.0",
-    "python-markdown-math>=0.8",
-]
-EOF
-
-        uv sync --quiet &
+        print_info "Using ${CYAN}uv${NC} to create virtual environment at ${VENV_DIR}"
+        uv venv "$VENV_DIR" --quiet
+        uv pip install --python "$VENV_DIR/bin/python" --quiet "${deps[@]}" &
         spinner $!
-        print_success "Python dependencies installed"
-
-        # Export the environment for the converter script
-        export UV_PROJECT_ROOT="$temp_dir"
-        cd - > /dev/null
     else
-        print_info "Installing Python dependencies with pip..."
-        uv pip install   --quiet \
-            'markdown>=3.5' \
-            'pygments>=2.15' \
-            'pymdown-extensions>=10.0' \
-            'commonmark>=0.9.1' \
-            'markdown-it-py>=3.0.0' \
-            'python-markdown-math>=0.8' &
+        print_info "Using standard ${CYAN}venv${NC} and ${CYAN}pip${NC} at ${VENV_DIR}"
+        python3 -m venv "$VENV_DIR"
+        "$VENV_DIR/bin/pip" install --quiet "${deps[@]}" &
         spinner $!
-        print_success "Python dependencies installed"
     fi
+
+    print_success "Python dependencies installed"
 }
 
 download_files() {
@@ -191,15 +178,22 @@ install_files() {
     # Create directories
     mkdir -p "$SUSHI_DIR" "$CONVERTER_DIR" "$MIME_DIR"
 
-    # Install converter
-    cp "$TEMP_FILES_DIR/converter.py" "$CONVERTER_DIR/sushi-markdown-converter"
-    chmod +x "$CONVERTER_DIR/sushi-markdown-converter"
+    # Install converter with shebang pointing directly to the virtual environment
+    local converter_bin="$CONVERTER_DIR/sushi-markdown-converter"
+    echo "#!${VENV_DIR}/bin/python3" > "$converter_bin"
+    # Append converter.py (stripping its original shebang if present)
+    sed '1{/^#!/d}' "$TEMP_FILES_DIR/converter.py" >> "$converter_bin"
+    chmod +x "$converter_bin"
 
     # Install Sushi viewer
     cp "$TEMP_FILES_DIR/markdown.js" "$SUSHI_DIR/"
 
+    # Clean up temporary download directory
+    rm -rf "$TEMP_FILES_DIR"
+
     print_success "Extension files installed"
 }
+
 
 setup_mime_types() {
     print_step "Configuring file associations..."
